@@ -1,0 +1,45 @@
+name: Wisecow CI and ephemeral deployment
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Unit and TLS integration tests
+        run: |
+          chmod +x tools/dev-cert.sh
+          python3 -m unittest discover -s tests -v
+      - name: Build Wisecow
+        run: docker build --pull -t wisecow:local .
+      - name: Create an ephemeral Kubernetes cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: wisecow-ci
+      - name: Deploy and smoke-test HTTPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/dev-cert.sh "$RUNNER_TEMP/wisecow-cert"
+          kind load docker-image wisecow:local --name wisecow-ci
+          kubectl apply -f k8s/namespace.yaml
+          kubectl -n wisecow create secret tls wisecow-tls --cert="$RUNNER_TEMP/wisecow-cert/tls.crt" --key="$RUNNER_TEMP/wisecow-cert/tls.key"
+          kubectl apply -f k8s/deployment.yaml -f k8s/service.yaml
+          kubectl -n wisecow rollout status deployment/wisecow --timeout=120s
+          kubectl -n wisecow port-forward service/wisecow 8443:443 >"$RUNNER_TEMP/wisecow-port-forward.log" 2>&1 &
+          forward_pid=$!
+          trap 'kill "$forward_pid" 2>/dev/null || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --cacert "$RUNNER_TEMP/wisecow-cert/tls.crt" https://localhost:8443/healthz
+          curl -fsS --cacert "$RUNNER_TEMP/wisecow-cert/tls.crt" https://localhost:8443/ | grep -q '<pre>'
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl -n wisecow get pods,services || true
+          kubectl -n wisecow describe pods || true
+          kubectl -n wisecow logs -l app=wisecow --tail=40 || true
