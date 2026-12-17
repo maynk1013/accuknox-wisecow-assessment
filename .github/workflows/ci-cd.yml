@@ -1,4 +1,4 @@
-name: Wisecow CI and ephemeral deployment
+name: Wisecow CI/CD
 on:
   push:
   pull_request:
@@ -37,9 +37,42 @@ jobs:
           trap 'kill "$forward_pid" 2>/dev/null || true' EXIT
           curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --cacert "$RUNNER_TEMP/wisecow-cert/tls.crt" https://localhost:8443/healthz
           curl -fsS --cacert "$RUNNER_TEMP/wisecow-cert/tls.crt" https://localhost:8443/ | grep -q '<pre>'
+      - name: Export tested image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: docker save wisecow:local | gzip -1 > "$RUNNER_TEMP/wisecow-image.tar.gz"
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: tested-wisecow-image
+          path: ${{ runner.temp }}/wisecow-image.tar.gz
+          retention-days: 1
       - name: Diagnostics
         if: failure()
         run: |
           kubectl -n wisecow get pods,services || true
           kubectl -n wisecow describe pods || true
           kubectl -n wisecow logs -l app=wisecow --tail=40 || true
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-wisecow-image
+          path: ${{ runner.temp }}
+      - name: Publish the tested image to GHCR
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:sha-${GITHUB_SHA}"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          gzip -dc "$RUNNER_TEMP/wisecow-image.tar.gz" | docker load
+          docker tag wisecow:local "$image"
+          docker push "$image"
+          docker logout ghcr.io
