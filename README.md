@@ -28,7 +28,7 @@ docker build -t wisecow:local .
 kind load docker-image wisecow:local --name wisecow
 kubectl apply -f k8s/namespace.yaml
 cert_dir="$(mktemp -d)"
-tools/dev-cert.sh "$cert_dir"
+bash tools/dev-cert.sh "$cert_dir"
 kubectl -n wisecow create secret tls wisecow-tls \
   --cert="$cert_dir/tls.crt" --key="$cert_dir/tls.key" --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f k8s/deployment.yaml -f k8s/service.yaml
@@ -46,15 +46,13 @@ The generated certificate is for local testing. For a shared cluster, use a cert
 
 ## Pipeline
 
-[GitHub Actions](.github/workflows/ci-cd.yml) runs tests and builds on pushes and pull requests. It automatically deploys the built revision into an ephemeral kind cluster, waits for rollout, and smoke-tests the TLS certificate, the health endpoint and the app through the Service. After verification succeeds on a push or manual run, a separate least-privilege job pushes the revision-tagged image to GHCR (`ghcr.io/<owner>/<repo>:sha-<commit>`). No persistent cluster or AWS account is required. The workflow does not deploy to an external or production cluster.
-
-The public repository does not automatically make the GHCR package public. Use the image locally via kind, or configure read-only registry authentication in a separate cluster if needed. To deploy a GHCR image, update the Deployment image to the exact revision tag or digest instead of using `wisecow:local`.
+[GitHub Actions](.github/workflows/ci-cd.yml) runs tests, builds the Docker image, deploys it to an ephemeral kind cluster, and smoke-tests HTTPS through the Kubernetes Service. The current workflow does not publish an image to a container registry or deploy to a persistent cluster.
 
 ## Problem statement 2: two Python tools
 
 - **Log analyzer:** `python3 tools/log_analyzer.py /path/to/access.log --top 5`. Reports status counts, 404s, busiest paths and client IPs, and malformed-line count. It supports standard common/combined access logs and groups paths without query strings. Use synthetic samples in a public repo.
 - **HTTP health checker:** `python3 tools/http_health.py https://localhost:8443/healthz --ca-file path/to/tls.crt`. A 2xx response exits 0; redirects, HTTP errors, slow connections, TLS failures or unreachable endpoints exit 1. Invalid CLI usage exits 2.
 
-Run local tests with `python3 -m unittest discover -s tests -v`. Tests cover log aggregation and HTTPS, certificate trust, concurrent requests, 404, 503 and connection failure. The TLS integration test substitutes controlled fortune/cowsay fixtures; the container smoke test in GitHub Actions uses the actual packages.
+Run local tests with `chmod +x tools/dev-cert.sh && python3 -m unittest discover -s tests -v`. Tests cover log aggregation and HTTPS, certificate trust, concurrent requests, 404, 503 and connection failure. The TLS integration test substitutes controlled fortune/cowsay fixtures; the container smoke test in GitHub Actions uses the actual packages.
 
 Upstream: [nyrahul/wisecow](https://github.com/nyrahul/wisecow), revision `32b220c9deecb46d621f6c849599d838b39ad488`. See [LICENSE](LICENSE).
