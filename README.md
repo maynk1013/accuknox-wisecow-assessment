@@ -46,7 +46,7 @@ The generated certificate is for local testing. For a shared cluster, use a cert
 
 ## Pipeline
 
-[GitHub Actions](.github/workflows/ci-cd.yml) runs tests, builds the Docker image, deploys it to an ephemeral kind cluster, and smoke-tests HTTPS through the Kubernetes Service. The current workflow does not publish an image to a container registry or deploy to a persistent cluster.
+[GitHub Actions](.github/workflows/ci-cd.yml) runs tests, builds the Docker image, deploys it to an ephemeral kind cluster, and smoke-tests HTTPS through the Kubernetes Service. After verification succeeds on main, a separate job pushes the same tested image to GHCR as `ghcr.io/maynk1013/accuknox-wisecow-assessment:sha-<full-commit-sha>`. A public source repository does not automatically make the container package public. The workflow does not deploy to a persistent cluster.
 
 ## Problem statement 2: two Python tools
 
